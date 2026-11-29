@@ -11,6 +11,7 @@
 #include <optional>
 
 #include "flutter/flow/frame_timings.h"
+#include "flutter/flow/layers/container_layer.h"
 #include "flutter/fml/synchronization/count_down_latch.h"
 #include "flutter/fml/time/time_point.h"
 #include "flutter/shell/common/thread_host.h"
@@ -1406,6 +1407,91 @@ TEST(RasterizerTest, presentationTimeNotSetWhenVsyncTargetInPast) {
   });
   latch.Wait();
 #endif  // false
+}
+
+// STARLING: a root layer that records whether Preroll was handed the raster
+// cache. On Mac and iOS the layer tree is the Swift bridge's, whose own copy
+// of flow and Skia must not rasterize into the engine's GrDirectContext.
+class RasterCacheProbeLayer : public ContainerLayer {
+ public:
+  explicit RasterCacheProbeLayer(std::optional<bool>* saw_cache)
+      : saw_cache_(saw_cache) {}
+  void Preroll(PrerollContext* context) override {
+    *saw_cache_ = context->raster_cache != nullptr;
+    ContainerLayer::Preroll(context);
+  }
+
+ private:
+  std::optional<bool>* saw_cache_;
+};
+
+// Draws one frame through a rasterizer and says whether its layers saw a
+// raster cache (nullopt: the tree was never prerolled).
+static std::optional<bool> PrerollSawRasterCache(bool disable_cache) {
+  std::string test_name =
+      ::testing::UnitTest::GetInstance()->current_test_info()->name();
+  ThreadHost thread_host("io.flutter.test." + test_name + ".",
+                         ThreadHost::Type::kPlatform |
+                             ThreadHost::Type::kRaster | ThreadHost::Type::kIo |
+                             ThreadHost::Type::kUi);
+  TaskRunners task_runners("test", thread_host.platform_thread->GetTaskRunner(),
+                           thread_host.raster_thread->GetTaskRunner(),
+                           thread_host.ui_thread->GetTaskRunner(),
+                           thread_host.io_thread->GetTaskRunner());
+  NiceMock<MockDelegate> delegate;
+  Settings settings;
+  ON_CALL(delegate, GetSettings()).WillByDefault(ReturnRef(settings));
+  ON_CALL(delegate, GetTaskRunners()).WillByDefault(ReturnRef(task_runners));
+  ON_CALL(delegate, ShouldDiscardLayerTree).WillByDefault(Return(false));
+  auto rasterizer = std::make_unique<Rasterizer>(delegate);
+  if (disable_cache) {
+    rasterizer->DisableRasterCache();
+  }
+  auto surface = std::make_unique<NiceMock<MockSurface>>();
+  SurfaceFrame::FramebufferInfo framebuffer_info;
+  framebuffer_info.supports_readback = true;
+  auto surface_frame = std::make_unique<SurfaceFrame>(
+      /*surface=*/
+      nullptr, framebuffer_info,
+      /*encode_callback=*/[](const SurfaceFrame&, DlCanvas*) { return true; },
+      /*submit_callback=*/[](const SurfaceFrame&) { return true; },
+      /*frame_size=*/DlISize(800, 600));
+  ON_CALL(*surface, AllowsDrawingWhenGpuDisabled()).WillByDefault(Return(true));
+  EXPECT_CALL(*surface, AcquireFrame(_))
+      .WillOnce(Return(ByMove(std::move(surface_frame))));
+  ON_CALL(*surface, MakeRenderContextCurrent()).WillByDefault([] {
+    return std::make_unique<GLContextDefaultResult>(true);
+  });
+  rasterizer->Setup(std::move(surface));
+
+  std::optional<bool> saw_cache;
+  fml::AutoResetWaitableEvent latch;
+  thread_host.raster_thread->GetTaskRunner()->PostTask([&] {
+    auto pipeline = std::make_shared<FramePipeline>(/*depth=*/10);
+    auto layer_tree = std::make_unique<LayerTree>(
+        std::make_shared<RasterCacheProbeLayer>(&saw_cache),
+        /*frame_size=*/DlISize(800, 600));
+    auto layer_tree_item = std::make_unique<FrameItem>(
+        SingleLayerTreeList(kImplicitViewId, std::move(layer_tree),
+                            kDevicePixelRatio),
+        CreateFinishedBuildRecorder());
+    EXPECT_TRUE(pipeline->Produce().Complete(std::move(layer_tree_item)).success);
+    rasterizer->Draw(pipeline);
+    rasterizer->Teardown();
+    latch.Signal();
+  });
+  latch.Wait();
+  return saw_cache;
+}
+
+TEST(RasterizerTest, layersSeeTheRasterCacheByDefault) {
+  EXPECT_EQ(PrerollSawRasterCache(/*disable_cache=*/false),
+            std::optional<bool>(true));
+}
+
+TEST(RasterizerTest, disabledRasterCacheIsNeverHandedToLayers) {
+  EXPECT_EQ(PrerollSawRasterCache(/*disable_cache=*/true),
+            std::optional<bool>(false));
 }
 
 }  // namespace flutter

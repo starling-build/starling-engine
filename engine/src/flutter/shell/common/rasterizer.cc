@@ -788,7 +788,7 @@ DrawSurfaceStatus Rasterizer::DrawToSurfaceUnsafe(
     }
 
     bool ignore_raster_cache = true;
-    if (surface_->EnableRasterCache()) {
+    if (surface_->EnableRasterCache() && !raster_cache_disabled_) {
       ignore_raster_cache = false;
     }
 

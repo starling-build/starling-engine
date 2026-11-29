@@ -209,6 +209,22 @@ class Rasterizer final : public SnapshotDelegate,
       std::shared_ptr<impeller::ImpellerContextFuture> impeller_context);
 
   //----------------------------------------------------------------------------
+  /// @brief      STARLING: paint every frame with the raster cache off.
+  ///
+  ///             On Mac and iOS the Swift bridge is its own dylib with its
+  ///             own copy of flow and Skia, and it builds the layer tree. With
+  ///             the cache on, the bridge's copy of RasterCache::Rasterize
+  ///             draws into this rasterizer's GrDirectContext with the
+  ///             bridge's Ganesh, leaving ops of the other copy in the
+  ///             engine's flush; the engine's pipeline builder then frees a
+  ///             string the bridge made (SkString's empty record is per copy)
+  ///             and the raster thread aborts in free().
+  ///
+  void DisableRasterCache() { raster_cache_disabled_ = true; }
+
+  bool IsRasterCacheDisabled() const { return raster_cache_disabled_; }
+
+  //----------------------------------------------------------------------------
   /// @brief      Rasterizers may be created well before an on-screen surface is
   ///             available for rendering. Shells usually create a rasterizer in
   ///             their constructors. Once an on-screen surface is available
@@ -759,6 +775,7 @@ class Rasterizer final : public SnapshotDelegate,
   static DrawStatus ToDrawStatus(DoDrawStatus status);
 
   bool is_torn_down_ = false;
+  bool raster_cache_disabled_ = false;
   Delegate& delegate_;
   [[maybe_unused]] MakeGpuImageBehavior gpu_image_behavior_;
   std::shared_ptr<impeller::ImpellerContextFuture> impeller_context_;

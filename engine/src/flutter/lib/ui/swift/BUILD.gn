@@ -273,6 +273,28 @@ shared_library("swift_bridge") {
       "dynamic_lookup",
       "-Wl,-install_name,@rpath/libswift_bridge.dylib",
     ]
+
+    # STARLING: keep the bridge's global operator new/delete to itself. They
+    # were the only names both this dylib and FlutterMacOS exported, and dyld
+    # binds an exported replaceable operator process-wide; each copy of Skia
+    # should allocate and free with its own.
+    foreach(name,
+            [
+              "__ZdaPv",
+              "__ZdaPvm",
+              "__ZdaPvmSt11align_val_t",
+              "__ZdaPvSt11align_val_t",
+              "__ZdlPv",
+              "__ZdlPvm",
+              "__ZdlPvmSt11align_val_t",
+              "__ZdlPvSt11align_val_t",
+              "__Znam",
+              "__ZnamSt11align_val_t",
+              "__Znwm",
+              "__ZnwmSt11align_val_t",
+            ]) {
+      ldflags += [ "-Wl,-unexported_symbol,$name" ]
+    }
   }
   if (is_linux) {
     # Applied via config so it comes AFTER the default -z,defs from
