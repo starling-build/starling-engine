@@ -151,6 +151,12 @@ class LazyFontMgr final : public SkFontMgr {
 };
 
 }  // namespace
+
+// Test hook: a lazy manager around any factory, to prove that a family lookup
+// made while the scan is still running waits for it.
+sk_sp<SkFontMgr> MakeLazyFontMgrForTesting(sk_sp<SkFontMgr> (*make)()) {
+  return sk_make_sp<LazyFontMgr>(make);
+}
 #endif
 
 std::vector<std::string> GetDefaultFontFamilies() {

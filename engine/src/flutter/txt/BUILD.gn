@@ -162,6 +162,10 @@ if (enable_unittests) {
       sources += [ "tests/platform_mac_tests.cc" ]
     }
 
+    if (is_linux) {
+      sources += [ "tests/platform_linux_tests.cc" ]
+    }
+
     public_configs = [ ":txt_config" ]
 
     configs += [ ":allow_posix_names" ]
